@@ -1,0 +1,464 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg: #F7F4EE;
+  --surface: rgba(255, 255, 255, 0.8);
+  --surface-solid: #FFFFFF;
+  --surface-muted: rgba(235, 229, 218, 0.65);
+  --border: #E8E2D6;
+
+  --accent-primary: #5E8C6A;
+  --accent-primary-hover: #4A7456;
+  --accent-primary-btn: #4A7456;
+  --accent-primary-btn-hover: #3D6247;
+  --accent-primary-soft: rgba(94, 140, 106, 0.13);
+
+  --accent-secondary: #8C84B8;
+  --accent-secondary-soft: rgba(140, 132, 184, 0.14);
+
+  --highlight: #E3A857;
+  --highlight-soft: rgba(227, 168, 87, 0.16);
+
+  --text-primary: #2B2A28;
+  --text-secondary: #6B675F;
+
+  --cat-focus: #5E8C6A;
+  --cat-focus-bg: rgba(94, 140, 106, 0.13);
+  --cat-focus-text: #3A5E44;
+
+  --cat-meeting: #8C84B8;
+  --cat-meeting-bg: rgba(140, 132, 184, 0.14);
+  --cat-meeting-text: #564E85;
+
+  --cat-personal: #E3A857;
+  --cat-personal-bg: rgba(227, 168, 87, 0.16);
+  --cat-personal-text: #855614;
+
+  --cat-health: #D98A7A;
+  --cat-health-bg: rgba(217, 138, 122, 0.16);
+  --cat-health-text: #8E4638;
+
+  --cat-break: #7FA7C9;
+  --cat-break-bg: rgba(127, 167, 201, 0.16);
+  --cat-break-text: #345E82;
+
+  --danger: #B84A39;
+  --danger-soft: rgba(184, 74, 57, 0.11);
+
+  --radius-card: 20px;
+  --radius-inner: 12px;
+  --shadow-card: 0 8px 30px rgba(0, 0, 0, 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #171614;
+    --surface: rgba(35, 33, 30, 0.85);
+    --surface-solid: #23211E;
+    --surface-muted: rgba(48, 45, 40, 0.75);
+    --border: #35322D;
+
+    --accent-primary: #78A984;
+    --accent-primary-hover: #8BBC97;
+    --accent-primary-btn: #527F5E;
+    --accent-primary-btn-hover: #62926F;
+    --accent-primary-soft: rgba(120, 169, 132, 0.16);
+
+    --accent-secondary: #A69FD1;
+    --accent-secondary-soft: rgba(166, 159, 209, 0.16);
+
+    --highlight: #E9B468;
+    --highlight-soft: rgba(233, 180, 104, 0.16);
+
+    --text-primary: #F2EFE9;
+    --text-secondary: #B5B0A6;
+
+    --cat-focus: #78A984;
+    --cat-focus-bg: rgba(120, 169, 132, 0.16);
+    --cat-focus-text: #A5D1AF;
+
+    --cat-meeting: #A69FD1;
+    --cat-meeting-bg: rgba(166, 159, 209, 0.16);
+    --cat-meeting-text: #C5BFE8;
+
+    --cat-personal: #E9B468;
+    --cat-personal-bg: rgba(233, 180, 104, 0.16);
+    --cat-personal-text: #F2CA8C;
+
+    --cat-health: #E39C8E;
+    --cat-health-bg: rgba(227, 156, 142, 0.16);
+    --cat-health-text: #F2BCB1;
+
+    --cat-break: #91B6D6;
+    --cat-break-bg: rgba(145, 182, 214, 0.16);
+    --cat-break-text: #B4D2EB;
+
+    --danger: #E27C6B;
+    --danger-soft: rgba(226, 124, 107, 0.15);
+
+    --shadow-card: 0 8px 30px rgba(0, 0, 0, 0.28);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #171614;
+  --surface: rgba(35, 33, 30, 0.85);
+  --surface-solid: #23211E;
+  --surface-muted: rgba(48, 45, 40, 0.75);
+  --border: #35322D;
+
+  --accent-primary: #78A984;
+  --accent-primary-hover: #8BBC97;
+  --accent-primary-btn: #527F5E;
+  --accent-primary-btn-hover: #62926F;
+  --accent-primary-soft: rgba(120, 169, 132, 0.16);
+
+  --accent-secondary: #A69FD1;
+  --accent-secondary-soft: rgba(166, 159, 209, 0.16);
+
+  --highlight: #E9B468;
+  --highlight-soft: rgba(233, 180, 104, 0.16);
+
+  --text-primary: #F2EFE9;
+  --text-secondary: #B5B0A6;
+
+  --cat-focus: #78A984;
+  --cat-focus-bg: rgba(120, 169, 132, 0.16);
+  --cat-focus-text: #A5D1AF;
+
+  --cat-meeting: #A69FD1;
+  --cat-meeting-bg: rgba(166, 159, 209, 0.16);
+  --cat-meeting-text: #C5BFE8;
+
+  --cat-personal: #E9B468;
+  --cat-personal-bg: rgba(233, 180, 104, 0.16);
+  --cat-personal-text: #F2CA8C;
+
+  --cat-health: #E39C8E;
+  --cat-health-bg: rgba(227, 156, 142, 0.16);
+  --cat-health-text: #F2BCB1;
+
+  --cat-break: #91B6D6;
+  --cat-break-bg: rgba(145, 182, 214, 0.16);
+  --cat-break-text: #B4D2EB;
+
+  --danger: #E27C6B;
+  --danger-soft: rgba(226, 124, 107, 0.15);
+
+  --shadow-card: 0 8px 30px rgba(0, 0, 0, 0.28);
+}
+
+@layer base {
+  html {
+    font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--bg);
+    color: var(--text-primary);
+    transition: background-color 200ms ease, color 200ms ease;
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+.burrow-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(8px);
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.burrow-btn-primary {
+  background-color: var(--accent-primary-btn);
+  color: #ffffff;
+  border-radius: var(--radius-inner);
+  transition: background-color 180ms ease, transform 150ms ease;
+}
+
+.burrow-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-primary-btn-hover);
+}
+
+/* Rabbit subtle idle animations */
+@keyframes rabbit-breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.028);
+  }
+}
+
+@keyframes rabbit-ear-twitch {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  88% {
+    transform: rotate(-4.5deg);
+  }
+  92% {
+    transform: rotate(1.5deg);
+  }
+  95% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes rabbit-zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 2px) scale(0.85);
+  }
+  30% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(5px, -10px) scale(1.05);
+  }
+}
+
+@keyframes rabbit-heart-float {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+  25% {
+    opacity: 0.95;
+    transform: translateY(-2px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.95);
+  }
+}
+
+@keyframes rabbit-happy-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-3deg);
+  }
+  75% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes rabbit-day-roam {
+  0%,
+  8% {
+    transform: translateX(90px) scaleX(1);
+  }
+  42%,
+  52% {
+    transform: translateX(-55px) scaleX(1);
+  }
+  53%,
+  58% {
+    transform: translateX(-55px) scaleX(-1);
+  }
+  92%,
+  100% {
+    transform: translateX(90px) scaleX(-1);
+  }
+}
+
+@keyframes rabbit-day-hop {
+  0%,
+  8%,
+  20%,
+  32%,
+  42%,
+  58%,
+  70%,
+  82%,
+  92%,
+  100% {
+    transform: translateY(0px);
+  }
+  14%,
+  26%,
+  37%,
+  64%,
+  76%,
+  87% {
+    transform: translateY(-13px);
+  }
+}
+
+@keyframes fish-swim-a {
+  0%,
+  10% {
+    transform: translate(-5px, 0px) scaleX(1);
+  }
+  40%,
+  50% {
+    transform: translate(6px, -2px) scaleX(1);
+  }
+  51%,
+  58% {
+    transform: translate(6px, -2px) scaleX(-1);
+  }
+  90%,
+  100% {
+    transform: translate(-5px, 0px) scaleX(-1);
+  }
+}
+
+@keyframes fish-swim-b {
+  0%,
+  10% {
+    transform: translate(6px, 0px) scaleX(-1);
+  }
+  42%,
+  52% {
+    transform: translate(-6px, 2px) scaleX(-1);
+  }
+  53%,
+  60% {
+    transform: translate(-6px, 2px) scaleX(1);
+  }
+  90%,
+  100% {
+    transform: translate(6px, 0px) scaleX(1);
+  }
+}
+
+@keyframes fish-bubble {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scale(1.1);
+  }
+}
+
+@keyframes fish-flake-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.rabbit-breathe {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: rabbit-breathe 4.8s ease-in-out infinite;
+}
+
+.rabbit-ear-twitch {
+  transform-box: fill-box;
+  transform-origin: 40% 85%;
+  animation: rabbit-ear-twitch 7s ease-in-out infinite;
+}
+
+.rabbit-zzz {
+  transform-box: fill-box;
+  animation: rabbit-zzz 3.2s ease-in-out infinite;
+}
+
+.rabbit-heart {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rabbit-heart-float 1.8s ease-out infinite;
+}
+
+.rabbit-wiggle {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: rabbit-happy-wiggle 0.6s ease-in-out 3;
+}
+
+.rabbit-day-roam {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: rabbit-day-roam 13s ease-in-out infinite;
+}
+
+.rabbit-day-hop {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: rabbit-day-hop 13s ease-in-out infinite;
+}
+
+.fish-swim-a {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fish-swim-a 5.5s ease-in-out infinite;
+}
+
+.fish-swim-b {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fish-swim-b 6.4s ease-in-out infinite;
+}
+
+.fish-bubble {
+  transform-box: fill-box;
+  animation: fish-bubble 2.2s ease-out infinite;
+}
+
+.fish-flake {
+  transform-box: fill-box;
+  animation: fish-flake-drop 2.2s ease-in forwards;
+}
+
+.rabbit-sky-transition {
+  transition: fill 600ms ease, opacity 600ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rabbit-breathe,
+  .rabbit-ear-twitch,
+  .rabbit-zzz,
+  .rabbit-heart,
+  .rabbit-wiggle,
+  .rabbit-day-roam,
+  .rabbit-day-hop,
+  .fish-swim-a,
+  .fish-swim-b,
+  .fish-bubble,
+  .fish-flake {
+    animation: none;
+  }
+  .rabbit-sky-transition,
+  .burrow-card,
+  .burrow-btn-primary,
+  body {
+    transition: none;
+  }
+}
