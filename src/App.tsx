@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AuthDialog } from './components/AuthDialog';
 import { BlockDialog, type BlockDraft } from './components/BlockDialog';
 import { BottomTabBar } from './components/BottomTabBar';
 import { FocusOverlay } from './components/FocusOverlay';
@@ -71,12 +72,19 @@ export function App() {
   );
   const [dialogOpen, setDialogOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
   const [draft, setDraft] = useState<BlockDraft | null>(null);
   const [pendingPriorityId, setPendingPriorityId] = useState<string | null>(null);
 
   const isMiniPopup =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mini') === '1';
+
+  // Initialize Supabase auth & Realtime cloud sync in main window
+  useEffect(() => {
+    if (isMiniPopup) return;
+    return useBurrowStore.getState().initAuthAndSync();
+  }, [isMiniPopup]);
 
   // Sync system color-scheme preference & apply data-theme
   useEffect(() => {
@@ -207,7 +215,7 @@ export function App() {
         return;
       }
 
-      if (dialogOpen || searchOpen) return;
+      if (dialogOpen || searchOpen || authOpen) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key.toLowerCase() !== 'n') return;
 
@@ -228,7 +236,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isMiniPopup, dialogOpen, searchOpen, openAddDialog]);
+  }, [isMiniPopup, dialogOpen, searchOpen, authOpen, openAddDialog]);
 
   const handleSaveBlock = (saved: BlockDraft) => {
     if (saved.id) {
@@ -262,7 +270,11 @@ export function App() {
 
   return (
     <div className="min-h-dvh pb-24 md:pb-12">
-      <Navbar isDark={isDark} onOpenSearch={() => setSearchOpen(true)} />
+      <Navbar
+        isDark={isDark}
+        onOpenSearch={() => setSearchOpen(true)}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
 
       <main className="mx-auto max-w-6xl px-4 pt-6 sm:px-6">
         {activeTab === 'today' && (
@@ -313,6 +325,7 @@ export function App() {
       />
 
       <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
       <FocusOverlay now={now} />
     </div>
   );

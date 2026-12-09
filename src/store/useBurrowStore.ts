@@ -15,22 +15,45 @@ import type {
   WeekIntention,
 } from './types';
 import { getFocusMetrics, type FocusSession } from '../lib/focusMath';
-import {
-  createSampleData,
-  DEFAULT_RITUALS,
-  DEFAULT_SETTINGS,
-  SAMPLE_ID_PREFIX,
-} from '../lib/seed';
+import { DEFAULT_RITUALS, DEFAULT_SETTINGS } from '../lib/seed';
 import {
   loadPersistedState,
   savePersistedState,
   subscribeCrossTabSync,
   type PersistedState,
 } from '../lib/storage';
+import { supabase } from '../lib/supabase';
+import {
+  deleteBlockRemote,
+  deleteIntentionRemote,
+  deleteNoteRemote,
+  deletePriorityRemote,
+  deleteRitualRemote,
+  deleteTaskRemote,
+  fetchCloudWorkspace,
+  generateUuid,
+  importLocalWorkspaceToCloud,
+  setRitualLogRemote,
+  upsertBlockRemote,
+  upsertBlocksBatchRemote,
+  upsertIntentionRemote,
+  upsertNoteRemote,
+  upsertPriorityRemote,
+  upsertProfileRemote,
+  upsertRitualRemote,
+  upsertTaskRemote,
+} from '../lib/supabaseSync';
 import { parseSmartTask } from '../lib/taskParser';
 import { getTodayDateStr } from '../lib/time';
 
 export type { FocusSession };
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 interface BurrowState {
   blocks: Block[];
@@ -48,6 +71,13 @@ interface BurrowState {
   selectedDate: string;
   focusSession: FocusSession | null;
   miniWindowOpen: boolean;
+
+  // Auth & cloud sync state
+  user: AuthUser | null;
+  authLoading: boolean;
+  syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: string | null;
 
   // Actions
   setActiveTab: (tab: ActiveTab) => void;
@@ -93,12 +123,15 @@ interface BurrowState {
   addRitual: (label: string, icon: RitualIcon) => void;
   deleteRitual: (id: string) => void;
 
-  addNote: (input: { title?: string; body: string; tint?: NoteTint; pinned?: boolean }) => void;
+  addNote: (input: {
+    title?: string;
+    body: string;
+    tint?: NoteTint;
+    pinned?: boolean;
+  }) => void;
   updateNote: (id: string, patch: Partial<Omit<Note, 'id' | 'createdAt'>>) => void;
   deleteNote: (id: string) => void;
   toggleNotePin: (id: string) => void;
-
-  clearSampleData: () => void;
 
   // Focus timer & mini window actions
   startFocus: (
@@ -117,54 +150,67 @@ interface BurrowState {
   completeFocusIfExpired: () => boolean;
   setMiniWindowOpen: (open: boolean) => void;
   syncFromStorage: () => void;
+
+  // Cloud sync & auth lifecycle
+  initAuthAndSync: () => () => void;
+  refreshFromCloud: () => Promise<void>;
+  importLocalToCloud: () => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
-function createId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const LEGACY_SAMPLE_PREFIX = 'sample-';
+
+function stripLegacySample<T extends { id: string }>(items: unknown): T[] {
+  if (!Array.isArray(items)) return [];
+  return (items as T[]).filter(
+    (item) => typeof item?.id === 'string' && !item.id.startsWith(LEGACY_SAMPLE_PREFIX),
+  );
 }
 
 function normalizePersisted(existing: PersistedState): Required<PersistedState> {
   return {
     version: 1,
-    blocks: Array.isArray(existing.blocks) ? existing.blocks : [],
-    tasks: Array.isArray(existing.tasks) ? existing.tasks : [],
-    intentions: Array.isArray(existing.intentions) ? existing.intentions : [],
-    priorities: Array.isArray(existing.priorities) ? existing.priorities : [],
+    blocks: stripLegacySample<Block>(existing.blocks),
+    tasks: stripLegacySample<Task>(existing.tasks),
+    intentions: stripLegacySample<WeekIntention>(existing.intentions),
+    priorities: stripLegacySample<DailyPriority>(existing.priorities),
     rituals:
       Array.isArray(existing.rituals) && existing.rituals.length > 0
         ? existing.rituals
         : DEFAULT_RITUALS,
     ritualLogs: existing.ritualLogs ?? {},
-    notes: Array.isArray(existing.notes) ? existing.notes : [],
+    notes: stripLegacySample<Note>(existing.notes),
     settings: {
       ...DEFAULT_SETTINGS,
       ...(existing.settings ?? {}),
     },
     theme: existing.theme ?? 'system',
     namePromptDismissed: Boolean(existing.namePromptDismissed),
-    focusSession: existing.focusSession ?? null,
+    focusSession:
+      existing.focusSession &&
+      !existing.focusSession.blockId.startsWith(LEGACY_SAMPLE_PREFIX)
+        ? existing.focusSession
+        : null,
   };
 }
 
 function getInitialData(): Required<PersistedState> {
   const existing = loadPersistedState();
   if (existing) {
-    return normalizePersisted(existing);
+    const normalized = normalizePersisted(existing);
+    savePersistedState(normalized);
+    return normalized;
   }
 
-  const seeded = createSampleData();
   const initial: Required<PersistedState> = {
     version: 1,
-    blocks: seeded.blocks,
-    tasks: seeded.tasks,
-    intentions: seeded.intentions,
-    priorities: seeded.priorities,
-    rituals: seeded.rituals,
+    blocks: [],
+    tasks: [],
+    intentions: [],
+    priorities: [],
+    rituals: DEFAULT_RITUALS,
     ritualLogs: {},
-    notes: seeded.notes,
+    notes: [],
     settings: { ...DEFAULT_SETTINGS },
     theme: 'system',
     namePromptDismissed: false,
@@ -193,507 +239,760 @@ function persistFromState(state: BurrowState): void {
 
 const initial = getInitialData();
 
-export const useBurrowStore = create<BurrowState>((set, get) => ({
-  blocks: initial.blocks,
-  tasks: initial.tasks,
-  intentions: initial.intentions,
-  priorities: initial.priorities,
-  rituals: initial.rituals,
-  ritualLogs: initial.ritualLogs,
-  notes: initial.notes,
-  settings: initial.settings,
-  theme: initial.theme,
-  namePromptDismissed: initial.namePromptDismissed,
+export const useBurrowStore = create<BurrowState>((set, get) => {
+  const runCloudWrite = (task: (userId: string) => Promise<void>) => {
+    const user = get().user;
+    if (!user || !supabase) return;
 
-  activeTab: 'today',
-  selectedDate: getTodayDateStr(),
-  focusSession: initial.focusSession,
-  miniWindowOpen: false,
+    set({ syncStatus: 'syncing', syncError: null });
+    void task(user.id)
+      .then(() => {
+        set({
+          syncStatus: 'synced',
+          syncError: null,
+          lastSyncedAt: new Date().toISOString(),
+        });
+      })
+      .catch((err: unknown) => {
+        const message =
+          err instanceof Error ? err.message : 'Cloud sync failed';
+        set({ syncStatus: 'error', syncError: message });
+      });
+  };
 
-  setActiveTab: (activeTab) => set({ activeTab }),
-  setSelectedDate: (selectedDate) => set({ selectedDate }),
+  return {
+    blocks: initial.blocks,
+    tasks: initial.tasks,
+    intentions: initial.intentions,
+    priorities: initial.priorities,
+    rituals: initial.rituals,
+    ritualLogs: initial.ritualLogs,
+    notes: initial.notes,
+    settings: initial.settings,
+    theme: initial.theme,
+    namePromptDismissed: initial.namePromptDismissed,
 
-  setTheme: (theme) => {
-    set({ theme });
-    persistFromState(get());
-  },
+    activeTab: 'today',
+    selectedDate: getTodayDateStr(),
+    focusSession: initial.focusSession,
+    miniWindowOpen: false,
 
-  updateSettings: (patch) => {
-    set((s) => ({
-      settings: { ...s.settings, ...patch },
-      namePromptDismissed:
+    user: null,
+    authLoading: Boolean(supabase),
+    syncStatus: 'idle',
+    syncError: null,
+    lastSyncedAt: null,
+
+    setActiveTab: (activeTab) => set({ activeTab }),
+    setSelectedDate: (selectedDate) => set({ selectedDate }),
+
+    setTheme: (theme) => {
+      set({ theme });
+      persistFromState(get());
+      runCloudWrite((uid) => upsertProfileRemote(uid, { theme }));
+    },
+
+    updateSettings: (patch) => {
+      const nextDismissed =
         patch.name !== undefined && patch.name.trim().length > 0
           ? true
-          : s.namePromptDismissed,
-    }));
-    persistFromState(get());
-  },
+          : get().namePromptDismissed;
 
-  dismissNamePrompt: () => {
-    set({ namePromptDismissed: true });
-    persistFromState(get());
-  },
+      set((s) => ({
+        settings: { ...s.settings, ...patch },
+        namePromptDismissed: nextDismissed,
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) =>
+        upsertProfileRemote(uid, {
+          ...patch,
+          namePromptDismissed: nextDismissed,
+        }),
+      );
+    },
 
-  addBlock: (blockInput) => {
-    const newBlock: Block = {
-      ...blockInput,
-      id: createId('blk'),
-    };
-    set((s) => ({ blocks: [...s.blocks, newBlock] }));
-    persistFromState(get());
-    return newBlock;
-  },
+    dismissNamePrompt: () => {
+      set({ namePromptDismissed: true });
+      persistFromState(get());
+      runCloudWrite((uid) =>
+        upsertProfileRemote(uid, { namePromptDismissed: true }),
+      );
+    },
 
-  addBlocksBatch: (blockInputs) => {
-    const created: Block[] = blockInputs.map((b) => ({
-      ...b,
-      id: createId('blk'),
-    }));
-    if (created.length === 0) return created;
-    set((s) => ({ blocks: [...s.blocks, ...created] }));
-    persistFromState(get());
-    return created;
-  },
-
-  updateBlock: (id, patch) => {
-    set((s) => ({
-      blocks: s.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
-      focusSession:
-        s.focusSession && s.focusSession.blockId === id
-          ? {
-              ...s.focusSession,
-              blockTitle: patch.title ?? s.focusSession.blockTitle,
-              blockEnd: patch.end ?? s.focusSession.blockEnd,
-            }
-          : s.focusSession,
-    }));
-    persistFromState(get());
-  },
-
-  deleteBlock: (id) => {
-    set((s) => ({
-      blocks: s.blocks.filter((b) => b.id !== id),
-      priorities: s.priorities.map((p) =>
-        p.linkedBlockId === id ? { ...p, linkedBlockId: undefined } : p,
-      ),
-      focusSession:
-        s.focusSession && s.focusSession.blockId === id ? null : s.focusSession,
-    }));
-    persistFromState(get());
-  },
-
-  toggleBlockDone: (id) => {
-    set((s) => ({
-      blocks: s.blocks.map((b) => (b.id === id ? { ...b, done: !b.done } : b)),
-    }));
-    persistFromState(get());
-  },
-
-  toggleBlockLookingForward: (id) => {
-    set((s) => ({
-      blocks: s.blocks.map((b) =>
-        b.id === id ? { ...b, lookingForward: !b.lookingForward } : b,
-      ),
-    }));
-    persistFromState(get());
-  },
-
-  addTask: (rawOrInput) => {
-    const parsed =
-      typeof rawOrInput === 'string'
-        ? parseSmartTask(rawOrInput)
-        : {
-            title: rawOrInput.title.trim(),
-            durationMinutes: rawOrInput.durationMinutes,
-            category: rawOrInput.category,
-            important: Boolean(rawOrInput.important),
-          };
-    if (!parsed.title) return;
-    const task: Task = {
-      id: createId('tsk'),
-      title: parsed.title,
-      done: false,
-      createdAt: new Date().toISOString(),
-      durationMinutes: parsed.durationMinutes,
-      category: parsed.category,
-      important: parsed.important || undefined,
-    };
-    set((s) => ({ tasks: [task, ...s.tasks] }));
-    persistFromState(get());
-  },
-
-  toggleTaskDone: (id) => {
-    set((s) => ({
-      tasks: s.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
-    }));
-    persistFromState(get());
-  },
-
-  deleteTask: (id) => {
-    set((s) => ({
-      tasks: s.tasks.filter((t) => t.id !== id),
-    }));
-    persistFromState(get());
-  },
-
-  addIntention: (isoWeek, text) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const intention: WeekIntention = {
-      id: createId('int'),
-      isoWeek,
-      text: trimmed,
-      done: false,
-    };
-    set((s) => ({ intentions: [...s.intentions, intention] }));
-    persistFromState(get());
-  },
-
-  toggleIntentionDone: (id) => {
-    set((s) => ({
-      intentions: s.intentions.map((i) =>
-        i.id === id ? { ...i, done: !i.done } : i,
-      ),
-    }));
-    persistFromState(get());
-  },
-
-  deleteIntention: (id) => {
-    set((s) => ({
-      intentions: s.intentions.filter((i) => i.id !== id),
-    }));
-    persistFromState(get());
-  },
-
-  addPriority: (date, title, opts) => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
-    const priority: DailyPriority = {
-      id: createId('pri'),
-      date,
-      title: trimmed,
-      done: false,
-      durationMinutes: opts?.durationMinutes,
-      category: opts?.category,
-      linkedBlockId: opts?.linkedBlockId,
-    };
-    set((s) => ({ priorities: [...s.priorities, priority] }));
-    persistFromState(get());
-  },
-
-  togglePriorityDone: (id) => {
-    set((s) => ({
-      priorities: s.priorities.map((p) =>
-        p.id === id ? { ...p, done: !p.done } : p,
-      ),
-    }));
-    persistFromState(get());
-  },
-
-  deletePriority: (id) => {
-    set((s) => ({
-      priorities: s.priorities.filter((p) => p.id !== id),
-    }));
-    persistFromState(get());
-  },
-
-  linkPriorityToBlock: (id, blockId) => {
-    set((s) => ({
-      priorities: s.priorities.map((p) =>
-        p.id === id ? { ...p, linkedBlockId: blockId } : p,
-      ),
-    }));
-    persistFromState(get());
-  },
-
-  toggleRitualForDate: (date, ritualId) => {
-    set((s) => {
-      const current = s.ritualLogs[date] ?? [];
-      const exists = current.includes(ritualId);
-      const next = exists
-        ? current.filter((id) => id !== ritualId)
-        : [...current, ritualId];
-      return {
-        ritualLogs: { ...s.ritualLogs, [date]: next },
+    addBlock: (blockInput) => {
+      const newBlock: Block = {
+        ...blockInput,
+        id: generateUuid(),
       };
-    });
-    persistFromState(get());
-  },
+      set((s) => ({ blocks: [...s.blocks, newBlock] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertBlockRemote(uid, newBlock));
+      return newBlock;
+    },
 
-  addRitual: (label, icon) => {
-    const trimmed = label.trim();
-    if (!trimmed) return;
-    const ritual: Ritual = {
-      id: createId('rit'),
-      label: trimmed,
-      icon,
-    };
-    set((s) => ({ rituals: [...s.rituals, ritual] }));
-    persistFromState(get());
-  },
+    addBlocksBatch: (blockInputs) => {
+      const created: Block[] = blockInputs.map((b) => ({
+        ...b,
+        id: generateUuid(),
+      }));
+      if (created.length === 0) return created;
+      set((s) => ({ blocks: [...s.blocks, ...created] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertBlocksBatchRemote(uid, created));
+      return created;
+    },
 
-  deleteRitual: (id) => {
-    set((s) => ({
-      rituals: s.rituals.filter((r) => r.id !== id),
-    }));
-    persistFromState(get());
-  },
+    updateBlock: (id, patch) => {
+      set((s) => ({
+        blocks: s.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+        focusSession:
+          s.focusSession && s.focusSession.blockId === id
+            ? {
+                ...s.focusSession,
+                blockTitle: patch.title ?? s.focusSession.blockTitle,
+                blockEnd: patch.end ?? s.focusSession.blockEnd,
+              }
+            : s.focusSession,
+      }));
+      persistFromState(get());
+      const updated = get().blocks.find((b) => b.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertBlockRemote(uid, updated));
+      }
+    },
 
-  addNote: ({ title, body, tint = 'neutral', pinned = false }) => {
-    const cleanBody = body.trim();
-    const cleanTitle = title?.trim() || undefined;
-    if (!cleanBody && !cleanTitle) return;
-    const nowIso = new Date().toISOString();
-    const note: Note = {
-      id: createId('nte'),
-      title: cleanTitle,
-      body: cleanBody,
-      tint,
-      pinned,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-    set((s) => ({ notes: [note, ...s.notes] }));
-    persistFromState(get());
-  },
+    deleteBlock: (id) => {
+      set((s) => ({
+        blocks: s.blocks.filter((b) => b.id !== id),
+        priorities: s.priorities.map((p) =>
+          p.linkedBlockId === id ? { ...p, linkedBlockId: undefined } : p,
+        ),
+        focusSession:
+          s.focusSession && s.focusSession.blockId === id
+            ? null
+            : s.focusSession,
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deleteBlockRemote(uid, id));
+    },
 
-  updateNote: (id, patch) => {
-    const nowIso = new Date().toISOString();
-    set((s) => ({
-      notes: s.notes.map((n) =>
-        n.id === id ? { ...n, ...patch, updatedAt: nowIso } : n,
-      ),
-    }));
-    persistFromState(get());
-  },
+    toggleBlockDone: (id) => {
+      set((s) => ({
+        blocks: s.blocks.map((b) => (b.id === id ? { ...b, done: !b.done } : b)),
+      }));
+      persistFromState(get());
+      const updated = get().blocks.find((b) => b.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertBlockRemote(uid, updated));
+      }
+    },
 
-  deleteNote: (id) => {
-    set((s) => ({
-      notes: s.notes.filter((n) => n.id !== id),
-    }));
-    persistFromState(get());
-  },
+    toggleBlockLookingForward: (id) => {
+      set((s) => ({
+        blocks: s.blocks.map((b) =>
+          b.id === id ? { ...b, lookingForward: !b.lookingForward } : b,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().blocks.find((b) => b.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertBlockRemote(uid, updated));
+      }
+    },
 
-  toggleNotePin: (id) => {
-    const nowIso = new Date().toISOString();
-    set((s) => ({
-      notes: s.notes.map((n) =>
-        n.id === id ? { ...n, pinned: !n.pinned, updatedAt: nowIso } : n,
-      ),
-    }));
-    persistFromState(get());
-  },
+    addTask: (rawOrInput) => {
+      const parsed =
+        typeof rawOrInput === 'string'
+          ? parseSmartTask(rawOrInput)
+          : {
+              title: rawOrInput.title.trim(),
+              durationMinutes: rawOrInput.durationMinutes,
+              category: rawOrInput.category,
+              important: Boolean(rawOrInput.important),
+            };
+      if (!parsed.title) return;
+      const task: Task = {
+        id: generateUuid(),
+        title: parsed.title,
+        done: false,
+        createdAt: new Date().toISOString(),
+        durationMinutes: parsed.durationMinutes,
+        category: parsed.category,
+        important: parsed.important || undefined,
+      };
+      set((s) => ({ tasks: [task, ...s.tasks] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertTaskRemote(uid, task));
+    },
 
-  clearSampleData: () => {
-    set((s) => ({
-      blocks: s.blocks.filter((b) => !b.id.startsWith(SAMPLE_ID_PREFIX)),
-      tasks: s.tasks.filter((t) => !t.id.startsWith(SAMPLE_ID_PREFIX)),
-      intentions: s.intentions.filter(
-        (i) => !i.id.startsWith(SAMPLE_ID_PREFIX),
-      ),
-      priorities: s.priorities.filter(
-        (p) => !p.id.startsWith(SAMPLE_ID_PREFIX),
-      ),
-      notes: s.notes.filter((n) => !n.id.startsWith(SAMPLE_ID_PREFIX)),
-      focusSession:
-        s.focusSession && s.focusSession.blockId.startsWith(SAMPLE_ID_PREFIX)
-          ? null
-          : s.focusSession,
-    }));
-    persistFromState(get());
-  },
+    toggleTaskDone: (id) => {
+      set((s) => ({
+        tasks: s.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+      }));
+      persistFromState(get());
+      const updated = get().tasks.find((t) => t.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertTaskRemote(uid, updated));
+      }
+    },
 
-  startFocus: (blockId, blockTitle, durationMinutes, opts) => {
-    const secs = Math.max(60, Math.round(durationMinutes * 60));
-    const nowMs = Date.now();
-    set({
-      focusSession: {
-        blockId,
-        blockTitle,
-        blockEnd: opts?.blockEnd,
-        totalSeconds: secs,
-        endsAtMs: nowMs + secs * 1000,
-        pausedRemainingSeconds: secs,
-        elapsedSecondsBase: 0,
-        runningSinceMs: nowMs,
-        running: true,
-        completed: false,
-        expanded: opts?.expanded ?? true,
-      },
-    });
-    persistFromState(get());
-  },
+    deleteTask: (id) => {
+      set((s) => ({
+        tasks: s.tasks.filter((t) => t.id !== id),
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deleteTaskRemote(uid, id));
+    },
 
-  pauseFocus: () => {
-    const cur = get().focusSession;
-    if (!cur || !cur.running || cur.completed) return;
-    const nowMs = Date.now();
-    const { remainingSeconds, elapsedSeconds } = getFocusMetrics(cur, nowMs);
-    set({
-      focusSession: {
-        ...cur,
-        running: false,
-        endsAtMs: null,
-        runningSinceMs: null,
-        pausedRemainingSeconds: remainingSeconds,
-        elapsedSecondsBase: elapsedSeconds,
-      },
-    });
-    persistFromState(get());
-  },
+    addIntention: (isoWeek, text) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const intention: WeekIntention = {
+        id: generateUuid(),
+        isoWeek,
+        text: trimmed,
+        done: false,
+      };
+      set((s) => ({ intentions: [...s.intentions, intention] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertIntentionRemote(uid, intention));
+    },
 
-  resumeFocus: () => {
-    const cur = get().focusSession;
-    if (!cur || cur.running || cur.completed) return;
-    const nowMs = Date.now();
-    const rem = Math.max(1, cur.pausedRemainingSeconds);
-    set({
-      focusSession: {
-        ...cur,
-        running: true,
-        endsAtMs: nowMs + rem * 1000,
-        runningSinceMs: nowMs,
-      },
-    });
-    persistFromState(get());
-  },
+    toggleIntentionDone: (id) => {
+      set((s) => ({
+        intentions: s.intentions.map((i) =>
+          i.id === id ? { ...i, done: !i.done } : i,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().intentions.find((i) => i.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertIntentionRemote(uid, updated));
+      }
+    },
 
-  extendFocus: (minutes) => {
-    const cur = get().focusSession;
-    if (!cur) return;
-    const addSecs = Math.round(minutes * 60);
-    const nowMs = Date.now();
-    const { remainingSeconds, elapsedSeconds } = getFocusMetrics(cur, nowMs);
-    const nextRemaining = remainingSeconds + addSecs;
+    deleteIntention: (id) => {
+      set((s) => ({
+        intentions: s.intentions.filter((i) => i.id !== id),
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deleteIntentionRemote(uid, id));
+    },
 
-    set({
-      focusSession: {
-        ...cur,
-        totalSeconds: cur.totalSeconds + addSecs,
-        pausedRemainingSeconds: nextRemaining,
-        elapsedSecondsBase: elapsedSeconds,
-        runningSinceMs: cur.running ? nowMs : null,
-        endsAtMs: cur.running ? nowMs + nextRemaining * 1000 : null,
-        completed: false,
-      },
-    });
-    persistFromState(get());
-  },
+    addPriority: (date, title, opts) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const priority: DailyPriority = {
+        id: generateUuid(),
+        date,
+        title: trimmed,
+        done: false,
+        durationMinutes: opts?.durationMinutes,
+        category: opts?.category,
+        linkedBlockId: opts?.linkedBlockId,
+      };
+      set((s) => ({ priorities: [...s.priorities, priority] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertPriorityRemote(uid, priority));
+    },
 
-  setFocusDuration: (minutes) => {
-    const cur = get().focusSession;
-    if (!cur) return;
-    const secs = Math.max(60, Math.round(minutes * 60));
-    const nowMs = Date.now();
-    set({
-      focusSession: {
-        ...cur,
-        totalSeconds: secs,
-        pausedRemainingSeconds: secs,
-        elapsedSecondsBase: 0,
-        runningSinceMs: cur.running ? nowMs : null,
-        endsAtMs: cur.running ? nowMs + secs * 1000 : null,
-        completed: false,
-      },
-    });
-    persistFromState(get());
-  },
+    togglePriorityDone: (id) => {
+      set((s) => ({
+        priorities: s.priorities.map((p) =>
+          p.id === id ? { ...p, done: !p.done } : p,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().priorities.find((p) => p.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertPriorityRemote(uid, updated));
+      }
+    },
 
-  setFocusExpanded: (expanded) => {
-    const cur = get().focusSession;
-    if (!cur) return;
-    set({
-      focusSession: { ...cur, expanded },
-    });
-    persistFromState(get());
-  },
+    deletePriority: (id) => {
+      set((s) => ({
+        priorities: s.priorities.filter((p) => p.id !== id),
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deletePriorityRemote(uid, id));
+    },
 
-  stopAndSaveFocus: () => {
-    const cur = get().focusSession;
-    if (!cur) return;
-    const { elapsedSeconds } = getFocusMetrics(cur, Date.now());
-    const mins = Math.max(1, Math.round(elapsedSeconds / 60));
-    set((s) => ({
-      blocks: s.blocks.map((b) =>
-        b.id === cur.blockId
-          ? { ...b, actualMinutes: (b.actualMinutes ?? 0) + mins }
-          : b,
-      ),
-      focusSession: null,
-      miniWindowOpen: false,
-    }));
-    persistFromState(get());
-  },
+    linkPriorityToBlock: (id, blockId) => {
+      set((s) => ({
+        priorities: s.priorities.map((p) =>
+          p.id === id ? { ...p, linkedBlockId: blockId } : p,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().priorities.find((p) => p.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertPriorityRemote(uid, updated));
+      }
+    },
 
-  endFocus: () => {
-    set({ focusSession: null, miniWindowOpen: false });
-    persistFromState(get());
-  },
+    toggleRitualForDate: (date, ritualId) => {
+      let nextCompleted = false;
+      set((s) => {
+        const current = s.ritualLogs[date] ?? [];
+        const exists = current.includes(ritualId);
+        nextCompleted = !exists;
+        const next = exists
+          ? current.filter((id) => id !== ritualId)
+          : [...current, ritualId];
+        return {
+          ritualLogs: { ...s.ritualLogs, [date]: next },
+        };
+      });
+      persistFromState(get());
+      runCloudWrite((uid) =>
+        setRitualLogRemote(uid, ritualId, date, nextCompleted),
+      );
+    },
 
-  completeFocusIfExpired: () => {
-    const cur = get().focusSession;
-    if (!cur || !cur.running || cur.completed || cur.endsAtMs === null) {
-      return false;
-    }
-    const nowMs = Date.now();
-    if (nowMs < cur.endsAtMs) return false;
-    const { elapsedSeconds } = getFocusMetrics(cur, cur.endsAtMs);
-    set({
-      focusSession: {
-        ...cur,
-        running: false,
-        completed: true,
-        endsAtMs: null,
-        runningSinceMs: null,
-        pausedRemainingSeconds: 0,
-        elapsedSecondsBase: elapsedSeconds,
-      },
-    });
-    persistFromState(get());
-    return true;
-  },
+    addRitual: (label, icon) => {
+      const trimmed = label.trim();
+      if (!trimmed) return;
+      const ritual: Ritual = {
+        id: generateUuid(),
+        label: trimmed,
+        icon,
+      };
+      set((s) => ({ rituals: [...s.rituals, ritual] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertRitualRemote(uid, ritual));
+    },
 
-  setMiniWindowOpen: (miniWindowOpen) => set({ miniWindowOpen }),
+    deleteRitual: (id) => {
+      set((s) => ({
+        rituals: s.rituals.filter((r) => r.id !== id),
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deleteRitualRemote(uid, id));
+    },
 
-  syncFromStorage: () => {
-    const existing = loadPersistedState();
-    if (!existing) return;
-    const next = normalizePersisted(existing);
-    set({
-      blocks: next.blocks,
-      tasks: next.tasks,
-      intentions: next.intentions,
-      priorities: next.priorities,
-      rituals: next.rituals,
-      ritualLogs: next.ritualLogs,
-      notes: next.notes,
-      settings: next.settings,
-      theme: next.theme,
-      namePromptDismissed: next.namePromptDismissed,
-      focusSession: next.focusSession,
-    });
-  },
-}));
+    addNote: ({ title, body, tint = 'neutral', pinned = false }) => {
+      const cleanBody = body.trim();
+      const cleanTitle = title?.trim() || undefined;
+      if (!cleanBody && !cleanTitle) return;
+      const nowIso = new Date().toISOString();
+      const note: Note = {
+        id: generateUuid(),
+        title: cleanTitle,
+        body: cleanBody,
+        tint,
+        pinned,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      set((s) => ({ notes: [note, ...s.notes] }));
+      persistFromState(get());
+      runCloudWrite((uid) => upsertNoteRemote(uid, note));
+    },
+
+    updateNote: (id, patch) => {
+      const nowIso = new Date().toISOString();
+      set((s) => ({
+        notes: s.notes.map((n) =>
+          n.id === id ? { ...n, ...patch, updatedAt: nowIso } : n,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().notes.find((n) => n.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertNoteRemote(uid, updated));
+      }
+    },
+
+    deleteNote: (id) => {
+      set((s) => ({
+        notes: s.notes.filter((n) => n.id !== id),
+      }));
+      persistFromState(get());
+      runCloudWrite((uid) => deleteNoteRemote(uid, id));
+    },
+
+    toggleNotePin: (id) => {
+      const nowIso = new Date().toISOString();
+      set((s) => ({
+        notes: s.notes.map((n) =>
+          n.id === id ? { ...n, pinned: !n.pinned, updatedAt: nowIso } : n,
+        ),
+      }));
+      persistFromState(get());
+      const updated = get().notes.find((n) => n.id === id);
+      if (updated) {
+        runCloudWrite((uid) => upsertNoteRemote(uid, updated));
+      }
+    },
+
+    startFocus: (blockId, blockTitle, durationMinutes, opts) => {
+      const secs = Math.max(60, Math.round(durationMinutes * 60));
+      const nowMs = Date.now();
+      set({
+        focusSession: {
+          blockId,
+          blockTitle,
+          blockEnd: opts?.blockEnd,
+          totalSeconds: secs,
+          endsAtMs: nowMs + secs * 1000,
+          pausedRemainingSeconds: secs,
+          elapsedSecondsBase: 0,
+          runningSinceMs: nowMs,
+          running: true,
+          completed: false,
+          expanded: opts?.expanded ?? true,
+        },
+      });
+      persistFromState(get());
+    },
+
+    pauseFocus: () => {
+      const cur = get().focusSession;
+      if (!cur || !cur.running || cur.completed) return;
+      const nowMs = Date.now();
+      const { remainingSeconds, elapsedSeconds } = getFocusMetrics(cur, nowMs);
+      set({
+        focusSession: {
+          ...cur,
+          running: false,
+          endsAtMs: null,
+          runningSinceMs: null,
+          pausedRemainingSeconds: remainingSeconds,
+          elapsedSecondsBase: elapsedSeconds,
+        },
+      });
+      persistFromState(get());
+    },
+
+    resumeFocus: () => {
+      const cur = get().focusSession;
+      if (!cur || cur.running || cur.completed) return;
+      const nowMs = Date.now();
+      const rem = Math.max(1, cur.pausedRemainingSeconds);
+      set({
+        focusSession: {
+          ...cur,
+          running: true,
+          endsAtMs: nowMs + rem * 1000,
+          runningSinceMs: nowMs,
+        },
+      });
+      persistFromState(get());
+    },
+
+    extendFocus: (minutes) => {
+      const cur = get().focusSession;
+      if (!cur) return;
+      const addSecs = Math.round(minutes * 60);
+      const nowMs = Date.now();
+      const { remainingSeconds, elapsedSeconds } = getFocusMetrics(cur, nowMs);
+      const nextRemaining = remainingSeconds + addSecs;
+
+      set({
+        focusSession: {
+          ...cur,
+          totalSeconds: cur.totalSeconds + addSecs,
+          pausedRemainingSeconds: nextRemaining,
+          elapsedSecondsBase: elapsedSeconds,
+          runningSinceMs: cur.running ? nowMs : null,
+          endsAtMs: cur.running ? nowMs + nextRemaining * 1000 : null,
+          completed: false,
+        },
+      });
+      persistFromState(get());
+    },
+
+    setFocusDuration: (minutes) => {
+      const cur = get().focusSession;
+      if (!cur) return;
+      const secs = Math.max(60, Math.round(minutes * 60));
+      const nowMs = Date.now();
+      set({
+        focusSession: {
+          ...cur,
+          totalSeconds: secs,
+          pausedRemainingSeconds: secs,
+          elapsedSecondsBase: 0,
+          runningSinceMs: cur.running ? nowMs : null,
+          endsAtMs: cur.running ? nowMs + secs * 1000 : null,
+          completed: false,
+        },
+      });
+      persistFromState(get());
+    },
+
+    setFocusExpanded: (expanded) => {
+      const cur = get().focusSession;
+      if (!cur) return;
+      set({
+        focusSession: { ...cur, expanded },
+      });
+      persistFromState(get());
+    },
+
+    stopAndSaveFocus: () => {
+      const cur = get().focusSession;
+      if (!cur) return;
+      const { elapsedSeconds } = getFocusMetrics(cur, Date.now());
+      const mins = Math.max(1, Math.round(elapsedSeconds / 60));
+      set((s) => ({
+        blocks: s.blocks.map((b) =>
+          b.id === cur.blockId
+            ? { ...b, actualMinutes: (b.actualMinutes ?? 0) + mins }
+            : b,
+        ),
+        focusSession: null,
+        miniWindowOpen: false,
+      }));
+      persistFromState(get());
+      const updated = get().blocks.find((b) => b.id === cur.blockId);
+      if (updated) {
+        runCloudWrite((uid) => upsertBlockRemote(uid, updated));
+      }
+    },
+
+    endFocus: () => {
+      set({ focusSession: null, miniWindowOpen: false });
+      persistFromState(get());
+    },
+
+    completeFocusIfExpired: () => {
+      const cur = get().focusSession;
+      if (!cur || !cur.running || cur.completed || cur.endsAtMs === null) {
+        return false;
+      }
+      const nowMs = Date.now();
+      if (nowMs < cur.endsAtMs) return false;
+      const { elapsedSeconds } = getFocusMetrics(cur, cur.endsAtMs);
+      set({
+        focusSession: {
+          ...cur,
+          running: false,
+          completed: true,
+          endsAtMs: null,
+          runningSinceMs: null,
+          pausedRemainingSeconds: 0,
+          elapsedSecondsBase: elapsedSeconds,
+        },
+      });
+      persistFromState(get());
+      return true;
+    },
+
+    setMiniWindowOpen: (miniWindowOpen) => set({ miniWindowOpen }),
+
+    syncFromStorage: () => {
+      const existing = loadPersistedState();
+      if (!existing) return;
+      const next = normalizePersisted(existing);
+      set({
+        blocks: next.blocks,
+        tasks: next.tasks,
+        intentions: next.intentions,
+        priorities: next.priorities,
+        rituals: next.rituals,
+        ritualLogs: next.ritualLogs,
+        notes: next.notes,
+        settings: next.settings,
+        theme: next.theme,
+        namePromptDismissed: next.namePromptDismissed,
+        focusSession: next.focusSession,
+      });
+    },
+
+    refreshFromCloud: async () => {
+      const user = get().user;
+      if (!user || !supabase) return;
+      set({ syncStatus: 'syncing', syncError: null });
+      try {
+        const cloud = await fetchCloudWorkspace(user.id);
+        set({
+          blocks: cloud.blocks,
+          tasks: cloud.tasks,
+          intentions: cloud.intentions,
+          priorities: cloud.priorities,
+          rituals: cloud.rituals,
+          ritualLogs: cloud.ritualLogs,
+          notes: cloud.notes,
+          settings: cloud.settings,
+          theme: cloud.theme,
+          namePromptDismissed: cloud.namePromptDismissed,
+          syncStatus: 'synced',
+          syncError: null,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        persistFromState(get());
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to load cloud data';
+        set({ syncStatus: 'error', syncError: message });
+      }
+    },
+
+    importLocalToCloud: async () => {
+      const user = get().user;
+      if (!user || !supabase) return;
+      set({ syncStatus: 'syncing', syncError: null });
+      try {
+        const s = get();
+        await importLocalWorkspaceToCloud(user.id, {
+          blocks: s.blocks,
+          tasks: s.tasks,
+          intentions: s.intentions,
+          priorities: s.priorities,
+          notes: s.notes,
+          settings: s.settings,
+          theme: s.theme,
+          namePromptDismissed: s.namePromptDismissed,
+        });
+        await get().refreshFromCloud();
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Import to cloud failed';
+        set({ syncStatus: 'error', syncError: message });
+      }
+    },
+
+    signOut: async () => {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+      set({
+        user: null,
+        syncStatus: 'idle',
+        syncError: null,
+        lastSyncedAt: null,
+      });
+    },
+
+    initAuthAndSync: () => {
+      if (!supabase) {
+        set({ authLoading: false });
+        return () => undefined;
+      }
+
+      const client = supabase;
+      let realtimeChannel: ReturnType<typeof client.channel> | null = null;
+      let refreshTimer: number | null = null;
+
+      const subscribeRealtime = (userId: string) => {
+        if (realtimeChannel) {
+          void client.removeChannel(realtimeChannel);
+          realtimeChannel = null;
+        }
+        const scheduleRefresh = () => {
+          if (refreshTimer) window.clearTimeout(refreshTimer);
+          refreshTimer = window.setTimeout(() => {
+            void get().refreshFromCloud();
+          }, 350);
+        };
+
+        const tables = [
+          'profiles',
+          'blocks',
+          'tasks',
+          'week_intentions',
+          'daily_priorities',
+          'rituals',
+          'ritual_logs',
+          'notes',
+        ];
+
+        const ch = client.channel(`burrow-sync-${userId}`);
+        for (const table of tables) {
+          const filter =
+            table === 'profiles' ? `id=eq.${userId}` : `user_id=eq.${userId}`;
+          ch.on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table, filter },
+            scheduleRefresh,
+          );
+        }
+        realtimeChannel = ch.subscribe();
+      };
+
+      const handleSession = async (
+        sessionUser: { id: string; email?: string } | null,
+      ) => {
+        if (!sessionUser) {
+          if (realtimeChannel) {
+            void client.removeChannel(realtimeChannel);
+            realtimeChannel = null;
+          }
+          set({
+            user: null,
+            authLoading: false,
+            syncStatus: 'idle',
+          });
+          return;
+        }
+
+        const authUser: AuthUser = {
+          id: sessionUser.id,
+          email: sessionUser.email ?? 'Signed in',
+        };
+        const prevUser = get().user;
+        set({ user: authUser, authLoading: false });
+
+        if (!prevUser || prevUser.id !== authUser.id) {
+          // Check if cloud is empty & user has local non-sample data to migrate
+          const localSnapshot = get();
+          await localSnapshot.refreshFromCloud();
+          const afterCloud = get();
+          const cloudEmpty =
+            afterCloud.blocks.length === 0 &&
+            afterCloud.tasks.length === 0 &&
+            afterCloud.intentions.length === 0 &&
+            afterCloud.notes.length === 0;
+          const hadLocalUserItems =
+            localSnapshot.blocks.length > 0 ||
+            localSnapshot.tasks.length > 0 ||
+            localSnapshot.intentions.length > 0 ||
+            localSnapshot.priorities.length > 0 ||
+            localSnapshot.notes.length > 0;
+
+          if (cloudEmpty && hadLocalUserItems) {
+            await importLocalWorkspaceToCloud(authUser.id, {
+              blocks: localSnapshot.blocks,
+              tasks: localSnapshot.tasks,
+              intentions: localSnapshot.intentions,
+              priorities: localSnapshot.priorities,
+              notes: localSnapshot.notes,
+              settings: localSnapshot.settings,
+              theme: localSnapshot.theme,
+              namePromptDismissed: localSnapshot.namePromptDismissed,
+            });
+            await get().refreshFromCloud();
+          }
+
+          subscribeRealtime(authUser.id);
+        }
+      };
+
+      void client.auth.getSession().then(({ data }) => {
+        void handleSession(data.session?.user ?? null);
+      });
+
+      const {
+        data: { subscription },
+      } = client.auth.onAuthStateChange((_event, session) => {
+        void handleSession(session?.user ?? null);
+      });
+
+      return () => {
+        subscription.unsubscribe();
+        if (refreshTimer) window.clearTimeout(refreshTimer);
+        if (realtimeChannel) {
+          void client.removeChannel(realtimeChannel);
+        }
+      };
+    },
+  };
+});
 
 // Cross-tab / multi-window real-time sync
 if (typeof window !== 'undefined') {
   subscribeCrossTabSync(() => {
     useBurrowStore.getState().syncFromStorage();
   });
-}
-
-export function hasAnySampleData(state: {
-  blocks: Block[];
-  tasks: Task[];
-  intentions: WeekIntention[];
-  priorities?: DailyPriority[];
-  notes?: Note[];
-}): boolean {
-  return (
-    state.blocks.some((b) => b.id.startsWith(SAMPLE_ID_PREFIX)) ||
-    state.tasks.some((t) => t.id.startsWith(SAMPLE_ID_PREFIX)) ||
-    state.intentions.some((i) => i.id.startsWith(SAMPLE_ID_PREFIX)) ||
-    Boolean(state.priorities?.some((p) => p.id.startsWith(SAMPLE_ID_PREFIX))) ||
-    Boolean(state.notes?.some((n) => n.id.startsWith(SAMPLE_ID_PREFIX)))
-  );
 }

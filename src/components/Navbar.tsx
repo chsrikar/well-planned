@@ -2,12 +2,15 @@ import {
   BarChart3,
   CalendarDays,
   CheckSquare,
+  Cloud,
+  CloudOff,
   Moon,
   NotebookPen,
   Search,
   Sun,
   Sunrise,
 } from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { useBurrowStore } from '../store/useBurrowStore';
 import type { ActiveTab } from '../store/types';
 import { SettingsPopover } from './SettingsPopover';
@@ -27,17 +30,21 @@ const NAV_ITEMS: readonly {
 interface NavbarProps {
   isDark: boolean;
   onOpenSearch: () => void;
+  onOpenAuth: () => void;
 }
 
-export function Navbar({ isDark, onOpenSearch }: NavbarProps) {
+export function Navbar({ isDark, onOpenSearch, onOpenAuth }: NavbarProps) {
   const activeTab = useBurrowStore((s) => s.activeTab);
   const setActiveTab = useBurrowStore((s) => s.setActiveTab);
   const setTheme = useBurrowStore((s) => s.setTheme);
   const tasks = useBurrowStore((s) => s.tasks);
   const settings = useBurrowStore((s) => s.settings);
+  const user = useBurrowStore((s) => s.user);
+  const syncStatus = useBurrowStore((s) => s.syncStatus);
 
   const openTaskCount = tasks.filter((t) => !t.done).length;
   const displayName = settings.name.trim();
+  const supabaseConfigured = isSupabaseConfigured();
 
   const toggleTheme = () => {
     setTheme(isDark ? 'light' : 'dark');
@@ -130,7 +137,45 @@ export function Navbar({ isDark, onOpenSearch }: NavbarProps) {
             </kbd>
           </button>
 
-          {displayName && (
+          {user ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              title={`Signed in as ${user.email} (${syncStatus})`}
+              aria-label={`Account ${user.email}`}
+              className="hidden h-9 items-center gap-1.5 rounded-inner border border-border bg-surface px-2.5 text-xs font-medium text-text-primary transition-colors hover:border-[var(--accent-primary)] sm:inline-flex"
+            >
+              {syncStatus === 'error' ? (
+                <CloudOff
+                  className="h-3.5 w-3.5"
+                  style={{ color: 'var(--danger)' }}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Cloud
+                  className="h-3.5 w-3.5"
+                  style={{ color: 'var(--accent-primary)' }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="max-w-[100px] truncate">
+                {displayName || user.email.split('@')[0]}
+              </span>
+            </button>
+          ) : (
+            supabaseConfigured && (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="hidden h-9 items-center gap-1.5 rounded-inner border border-border bg-surface px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-[var(--accent-primary)] hover:text-text-primary sm:inline-flex"
+              >
+                <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            )
+          )}
+
+          {!user && displayName && (
             <div className="hidden items-center gap-2 rounded-inner px-2 py-1 lg:flex">
               <span
                 aria-hidden="true"
@@ -160,7 +205,7 @@ export function Navbar({ isDark, onOpenSearch }: NavbarProps) {
               <Moon className="h-4 w-4" aria-hidden="true" />
             )}
           </button>
-          <SettingsPopover />
+          <SettingsPopover onOpenAuth={onOpenAuth} />
         </div>
       </div>
     </header>

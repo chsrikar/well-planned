@@ -1,8 +1,8 @@
 # Burrow
 
-A calm, local-first personal daily planner built with React, TypeScript, Vite, and Tailwind CSS.
+A calm, local-first personal daily planner built with React, TypeScript, Vite, Tailwind CSS, and optional **Supabase** cloud sync.
 
-Burrow shows what is happening right now, what is next, and how much breathing room is left — without dense dashboards, accounts, or backend sync.
+Burrow works out of the box locally in your browser (`burrow:v1` in `localStorage`) and seamlessly upgrades to multi-device Postgres persistence, authentication, and Realtime sync when connected to a Supabase project.
 
 ## Setup
 
@@ -11,24 +11,31 @@ npm install
 npm run dev
 ```
 
+### Connecting Supabase (Optional Cloud Backend)
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Run the schema migration [supabase/migrations/001_burrow_schema.sql](supabase/migrations/001_burrow_schema.sql) in your Supabase **SQL Editor**.
+   - Creates `profiles`, `blocks`, `tasks`, `week_intentions`, `daily_priorities`, `rituals`, `ritual_logs`, and `notes`.
+   - Enables Row Level Security (`auth.uid() = user_id`), auto-creates profile + starter rituals on signup, and enables Realtime replication.
+3. Copy `.env.example` to `.env` and set your project credentials:
+   ```env
+   VITE_SUPABASE_URL=https://your-project-id.supabase.co
+   VITE_SUPABASE_ANON_KEY=your-anon-key
+   ```
+4. Restart `npm run dev`, then open **Sign in** in the header or **Preferences → Supabase cloud sync**.
+
 ## Scripts
 
 - `npm run dev` — Start the local Vite development server
 - `npm run build` — Run TypeScript typechecking (`tsc -b`) and build the production bundle
 - `npm run preview` — Preview the production build locally
-- `npm test` — Run unit tests with Vitest (`src/lib/time.test.ts`, `src/lib/taskParser.test.ts`)
-
-## Key Features
-
-- **Today**: Full-bleed time-aware rabbit nook banner, **Right now** card with expanded Focus Ring timer (`+15 min`, **Stop & save** actual minutes, browser tab title countdown, and floating **Mini window** via Document Picture-in-Picture / fallback overlay), **Looking forward to** (`♥` block highlights), **Daily check** with **Plan my day**, interactive **Your day** timeline with clickable free gaps, **Your three** top daily priorities, **Little rituals**, **This week** intentions, and rotating **Little tip**.
-- **Week**: 7-day Mon–Sun time-grid with interactive free gaps, category filter pills, weekly **Time by category** bars, draggable **Tasks** sidebar, and **Plan my week** auto-scheduler.
-- **Tasks**: Smart inline task parser (`30m` / `1.5h`, `#Focus` / `#Health`, `!`), category cards, fitting-tasks banner with **Schedule all**, and **Schedule this week**.
-- **Search (`Ctrl+K`)**: Instant search across blocks, tasks, and weekly intentions.
+- `npm test` — Run unit tests with Vitest
 
 ## Architecture
 
-- **`src/art/`** — Original time-aware inline SVG room & rabbit illustration (`BurrowRabbitScene.tsx`).
-- **`src/lib/`** — Pure time math (`time.ts`), smart task parser (`taskParser.ts`), gap auto-scheduler (`planner.ts`), `localStorage` persistence under `burrow:v1` (`storage.ts`), seed data (`seed.ts`), chime (`chime.ts`), and copy/tips (`copy.ts`).
-- **`src/store/`** — Domain types (`types.ts`) and Zustand store (`useBurrowStore.ts`).
-- **`src/features/`** — `today/`, `week/`, and `tasks/` views.
-- **`src/components/`** — Navigation shell (`Navbar`, `BottomTabBar`), `SearchDialog`, `FocusOverlay`, `SettingsPopover`, `CategoryChip`, and `BlockDialog`.
+- **`supabase/migrations/`** — Full Postgres schema, triggers, RLS policies, and Realtime setup (`001_burrow_schema.sql`).
+- **`src/lib/`** — Supabase client (`supabase.ts`), typed cloud sync repository (`supabaseSync.ts`), localStorage + BroadcastChannel cross-tab sync (`storage.ts`), time math (`time.ts`), focus math (`focusMath.ts`), task parser (`taskParser.ts`), and auto-scheduler (`planner.ts`).
+- **`src/store/`** — TypeScript models (`types.ts`) and optimistic write-through Zustand store (`useBurrowStore.ts`).
+- **`src/art/`** — Interactive time-aware room & rabbit/fish-bowl SVG illustration (`BurrowRabbitScene.tsx`, `roomPalette.ts`).
+- **`src/features/`** — `today/`, `week/`, `tasks/`, `insights/`, and `notes/` views.
+- **`src/components/`** — Navigation shell (`Navbar`, `BottomTabBar`), `AuthDialog`, `SearchDialog`, `FocusOverlay`, `MiniWindowContent`, `SettingsPopover`, and `BlockDialog`.

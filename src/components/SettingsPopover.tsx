@@ -1,34 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
-import { Settings as SettingsIcon, Trash2, X } from 'lucide-react';
-import { hasAnySampleData, useBurrowStore } from '../store/useBurrowStore';
+import {
+  Cloud,
+  CloudOff,
+  LogOut,
+  RefreshCw,
+  Settings as SettingsIcon,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { useBurrowStore } from '../store/useBurrowStore';
 
-export function SettingsPopover() {
+interface SettingsPopoverProps {
+  onOpenAuth: () => void;
+}
+
+export function SettingsPopover({ onOpenAuth }: SettingsPopoverProps) {
   const [open, setOpen] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const settings = useBurrowStore((s) => s.settings);
-  const blocks = useBurrowStore((s) => s.blocks);
-  const tasks = useBurrowStore((s) => s.tasks);
-  const intentions = useBurrowStore((s) => s.intentions);
-  const priorities = useBurrowStore((s) => s.priorities);
-  const notes = useBurrowStore((s) => s.notes);
+  const user = useBurrowStore((s) => s.user);
+  const syncStatus = useBurrowStore((s) => s.syncStatus);
+  const syncError = useBurrowStore((s) => s.syncError);
   const updateSettings = useBurrowStore((s) => s.updateSettings);
-  const clearSampleData = useBurrowStore((s) => s.clearSampleData);
+  const refreshFromCloud = useBurrowStore((s) => s.refreshFromCloud);
+  const importLocalToCloud = useBurrowStore((s) => s.importLocalToCloud);
+  const signOut = useBurrowStore((s) => s.signOut);
 
-  const samplePresent = hasAnySampleData({
-    blocks,
-    tasks,
-    intentions,
-    priorities,
-    notes,
-  });
+  const supabaseReady = isSupabaseConfigured();
 
   useEffect(() => {
-    if (!open) {
-      setConfirmClear(false);
-      return;
-    }
+    if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -156,48 +159,90 @@ export function SettingsPopover() {
               />
             </label>
 
-            <div className="border-t border-border pt-3">
-              {samplePresent ? (
-                confirmClear ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-text-secondary">
-                      Remove sample items?
-                    </span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClear(false)}
-                        className="rounded-lg px-2.5 py-1 text-xs font-medium text-text-secondary hover:bg-surface-muted"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearSampleData();
-                          setConfirmClear(false);
-                        }}
-                        className="rounded-lg px-2.5 py-1 text-xs font-medium text-white"
-                        style={{ backgroundColor: 'var(--danger)' }}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClear(true)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-inner border border-border px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)]"
+            {/* Cloud Sync (Supabase) */}
+            <div className="space-y-2 border-t border-border pt-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-text-secondary">
+                  Supabase cloud sync
+                </span>
+                {user && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-medium"
+                    style={{
+                      color:
+                        syncStatus === 'error'
+                          ? 'var(--danger)'
+                          : 'var(--accent-primary)',
+                    }}
                   >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Clear sample data
-                  </button>
-                )
+                    {syncStatus === 'error' ? (
+                      <CloudOff className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Cloud className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {syncStatus === 'syncing'
+                      ? 'Syncing'
+                      : syncStatus === 'error'
+                        ? 'Error'
+                        : 'Synced'}
+                  </span>
+                )}
+              </div>
+
+              {user ? (
+                <div className="space-y-2 rounded-inner border border-border bg-bg/60 p-2.5">
+                  <p className="truncate text-xs font-medium text-text-primary">
+                    {user.email}
+                  </p>
+                  {syncError && (
+                    <p className="text-[11px]" style={{ color: 'var(--danger)' }}>
+                      {syncError}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void refreshFromCloud()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-solid px-2 py-1 text-[11px] font-medium text-text-secondary hover:text-text-primary"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void importLocalToCloud()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface-solid px-2 py-1 text-[11px] font-medium text-text-secondary hover:text-text-primary"
+                    >
+                      <UploadCloud className="h-3 w-3" aria-hidden="true" />
+                      Push local
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void signOut();
+                        setOpen(false);
+                      }}
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-text-secondary hover:bg-surface-muted hover:text-text-primary"
+                    >
+                      <LogOut className="h-3 w-3" aria-hidden="true" />
+                      Sign out
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <p className="text-center text-xs text-text-secondary">
-                  Sample data cleared. Stored locally in this browser.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenAuth();
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-inner border border-border bg-bg px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-[var(--accent-primary)]"
+                >
+                  <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                  {supabaseReady
+                    ? 'Sign in to sync across devices'
+                    : 'Configure Supabase sync'}
+                </button>
               )}
             </div>
           </div>
